@@ -1,0 +1,57 @@
+# Tries the Mac version of a release, also one that is still a draft, on GitHub's own Macs: opens the disk image, checks the signature, starts the game, takes pictures.
+name: Try the Mac version
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release, for example v0.2.1
+        required: true
+permissions:
+  contents: write     # a draft is shown only to those who may write
+jobs:
+  try:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Open the disk image
+        run: |
+          sw_vers; uname -m; sysctl -n machdep.cpu.brand_string hw.memsize
+          gh release download "$TAG" -p SKYHOOK.dmg
+          hdiutil verify SKYHOOK.dmg
+          hdiutil attach -nobrowse SKYHOOK.dmg
+          ls -la /Volumes/SKYHOOK /Volumes/SKYHOOK/SKYHOOK.app/Contents/MacOS
+          ditto /Volumes/SKYHOOK/SKYHOOK.app /Applications/SKYHOOK.app
+          hdiutil detach /Volumes/SKYHOOK
+      - name: Check the signature
+        run: |
+          codesign -dvvv /Applications/SKYHOOK.app 2>&1
+          codesign --verify --deep --strict --verbose=2 /Applications/SKYHOOK.app
+          spctl -a -vv /Applications/SKYHOOK.app 2>&1 || echo "not registered with Apple, as expected"
+      - name: Start it
+        run: |
+          mkdir -p out; U="$HOME/Library/Application Support/Godot/app_userdata/SKYHOOK"; bad=0
+          for what in menu walk=saltpan walk=millrace; do
+            n=${what#walk=}
+            if [ "$what" = menu ]; then open -n /Applications/SKYHOOK.app; else open -n /Applications/SKYHOOK.app --args -- "$what"; fi
+            for i in 1 2 3 4; do sleep 20; screencapture -x "out/$n-$i.png" || true; done
+            if pgrep -x SKYHOOK >/dev/null; then echo "$n: runs"; ps -o rss=,%cpu= -p "$(pgrep -x SKYHOOK | head -1)"; else echo "$n: NOT RUNNING"; bad=1; fi
+            pkill -x SKYHOOK || true; sleep 4
+            cp "$U/logs/godot.log" "out/$n.log" 2>/dev/null || echo "$n: no log"; cat "out/$n.log" | head -80 || true
+          done
+          ls -la "$U" "$U/installed" "$U/installed/parts" || true
+          codesign --verify --deep --strict /Applications/SKYHOOK.app && echo "the program is still sealed"
+          cp ~/Library/Logs/DiagnosticReports/SKYHOOK* out/ 2>/dev/null || true
+          exit $bad
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.os }}
+          path: out
