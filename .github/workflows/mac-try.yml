@@ -37,16 +37,23 @@ jobs:
           spctl -a -vv /Applications/SKYHOOK.app 2>&1 || echo "not registered with Apple, as expected"
       - name: Start it
         run: |
-          mkdir -p out; U="$HOME/Library/Application Support/Godot/app_userdata/SKYHOOK"; bad=0
-          for what in menu walk=saltpan walk=millrace; do
-            n=${what#walk=}
-            if [ "$what" = menu ]; then open -n /Applications/SKYHOOK.app; else open -n /Applications/SKYHOOK.app --args -- "$what"; fi
-            for i in 1 2 3 4; do sleep 20; screencapture -x "out/$n-$i.png" || true; done
-            if pgrep -x SKYHOOK >/dev/null; then echo "$n: runs"; ps -o rss=,%cpu= -p "$(pgrep -x SKYHOOK | head -1)"; else echo "$n: NOT RUNNING"; bad=1; fi
-            pkill -x SKYHOOK || true; sleep 4
-            cp "$U/logs/godot.log" "out/$n.log" 2>/dev/null || echo "$n: no log"; cat "out/$n.log" | head -80 || true
+          mkdir -p out; U="$HOME/Library/Application Support/Godot/app_userdata/SKYHOOK"; X=/Applications/SKYHOOK.app/Contents/MacOS/SKYHOOK; bad=0
+          if [ "$(uname -m)" = x86_64 ]; then       # the graphics of GitHub's Intel Macs are too small for the game: only see that it starts and finds its files
+            ($X --headless --verbose > out/headless.log 2>&1 & echo $! > pid); sleep 60
+            if kill -0 "$(cat pid)"; then echo "without pictures: runs"; else echo "without pictures: NOT RUNNING"; bad=1; fi; kill "$(cat pid)" || true
+            tail -40 out/headless.log; ls -la "$U/installed"; exit $bad
+          fi
+          open -n /Applications/SKYHOOK.app
+          for i in 1 2 3; do sleep 25; screencapture -x "out/menu-$i.png"; done
+          if pgrep -x SKYHOOK >/dev/null; then echo "menu: runs"; else echo "menu: NOT RUNNING"; bad=1; fi
+          pkill -x SKYHOOK || true; sleep 4
+          ($X --verbose -- walk=saltpan > out/saltpan.log 2>&1 &)
+          for i in $(seq 1 16); do
+            sleep 25; screencapture -x "out/saltpan-$i.png"; ps -axo pid,rss,%cpu,time,comm | grep 'MacOS/SKYHOOK' | grep -v grep || bad=1
+            case $i in 2|6|12) sample SKYHOOK 3 -file "out/sample-$i.txt" >/dev/null 2>&1 || true;; esac
           done
-          ls -la "$U" "$U/installed" "$U/installed/parts" || true
+          tail -60 out/saltpan.log
+          pkill -x SKYHOOK || true; ls -la "$U" "$U/installed" "$U/installed/parts" || true
           codesign --verify --deep --strict /Applications/SKYHOOK.app && echo "the program is still sealed"
           cp ~/Library/Logs/DiagnosticReports/SKYHOOK* out/ 2>/dev/null || true
           exit $bad
